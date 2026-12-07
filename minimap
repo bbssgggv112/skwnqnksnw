@@ -1,0 +1,718 @@
+local playersService = game:GetService("Players")
+local runService = game:GetService("RunService")
+local coreGui = game:GetService("CoreGui")
+local localPlayer = playersService.LocalPlayer
+
+if coreGui:FindFirstChild("MiniMapGui") then
+	coreGui.MiniMapGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MiniMapGui"
+screenGui.IgnoreGuiInset = true
+screenGui.ResetOnSpawn = false
+screenGui.Parent = coreGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 140, 0, 140)
+mainFrame.Position = UDim2.new(0, 15, 0, 60)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+
+local uiStroke = Instance.new("UIStroke")
+uiStroke.Thickness = 2
+uiStroke.Color = Color3.fromRGB(60, 60, 60)
+uiStroke.Parent = mainFrame
+
+local uiCorner = Instance.new("UICorner")
+uiCorner.CornerRadius = UDim.new(0, 6)
+uiCorner.Parent = mainFrame
+
+local disableAboveHide = false
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 18, 0, 18)
+toggleBtn.Position = UDim2.new(1, -20, 0, 2)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 0)
+toggleBtn.TextSize = 10
+toggleBtn.Font = Enum.Font.Arimo
+toggleBtn.Text = "D"
+toggleBtn.ZIndex = 10
+toggleBtn.Parent = mainFrame
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(0, 4)
+toggleCorner.Parent = toggleBtn
+
+local toggleStroke = Instance.new("UIStroke")
+toggleStroke.Color = Color3.fromRGB(0, 0, 0)
+toggleStroke.Thickness = 1.2
+toggleStroke.Parent = toggleBtn
+
+toggleBtn.MouseButton1Click:Connect(function()
+	disableAboveHide = not disableAboveHide
+	if disableAboveHide then
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 0)
+		toggleBtn.TextColor3 = Color3.fromRGB(0, 0, 0)
+	else
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+		toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 0)
+	end
+end)
+
+local clipFrame = Instance.new("Frame")
+clipFrame.Size = UDim2.new(1, 0, 1, 0)
+clipFrame.BackgroundTransparency = 1
+clipFrame.ClipsDescendants = true
+clipFrame.Parent = mainFrame
+
+local viewport = Instance.new("ViewportFrame")
+viewport.Size = UDim2.new(1, 0, 1, 0)
+viewport.BackgroundTransparency = 1
+viewport.Ambient = Color3.fromRGB(200, 200, 200)
+viewport.LightColor = Color3.fromRGB(255, 255, 255)
+viewport.LightDirection = Vector3.new(0, -1, 0)
+viewport.Parent = clipFrame
+
+local worldModel = Instance.new("WorldModel")
+worldModel.Parent = viewport
+
+local camera = Instance.new("Camera")
+camera.Parent = viewport
+viewport.CurrentCamera = camera
+
+local iconContainer = Instance.new("Frame")
+iconContainer.Size = UDim2.new(1, 0, 1, 0)
+iconContainer.BackgroundTransparency = 1
+iconContainer.ClipsDescendants = true
+iconContainer.Parent = clipFrame
+
+local coordLabel = Instance.new("TextLabel")
+coordLabel.Size = UDim2.new(1, 0, 0, 18)
+coordLabel.Position = UDim2.new(0, 0, 1, 2)
+coordLabel.BackgroundTransparency = 1
+coordLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+coordLabel.TextSize = 10
+coordLabel.Font = Enum.Font.Arimo
+coordLabel.TextXAlignment = Enum.TextXAlignment.Center
+coordLabel.Text = "[0, 0, 0]"
+coordLabel.Parent = mainFrame
+
+local coordStroke = Instance.new("UIStroke")
+coordStroke.Color = Color3.fromRGB(0, 0, 0)
+coordStroke.Thickness = 1.5
+coordStroke.Parent = coordLabel
+
+local function addCompass(text, pos)
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(0, 20, 0, 20)
+	l.Position = pos
+	l.BackgroundTransparency = 1
+	l.TextColor3 = Color3.fromRGB(255, 255, 0)
+	l.TextSize = 10
+	l.Font = Enum.Font.Arimo
+	l.Text = text
+	l.Parent = mainFrame
+
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.fromRGB(0, 0, 0)
+	s.Thickness = 1.5
+	s.Parent = l
+	return l
+end
+
+addCompass("N", UDim2.new(0.5, -10, 0, 2))
+addCompass("S", UDim2.new(0.5, -10, 1, -22))
+addCompass("E", UDim2.new(1, -20, 0.5, -10))
+addCompass("W", UDim2.new(0, 2, 0.5, -10))
+
+local clonedWorkspace = Instance.new("Model")
+clonedWorkspace.Name = "ClonedWorkspace"
+clonedWorkspace.Parent = worldModel
+
+local partMap = {}
+local originalTransparencies = {}
+local partDecals = {}
+local originalDecalTransparencies = {}
+local decalMap = {}
+local dirtyParts = {}
+local worldDirtyFlag = false
+local connections = {}
+
+local function setCloneHidden(clonedPart, hidden)
+	if not clonedPart or not clonedPart.Parent then return end
+	if hidden then
+		clonedPart.Transparency = 1
+		local decals = partDecals[clonedPart]
+		if decals then
+			for _, d in ipairs(decals) do
+				if d and d.Parent then
+					d.Transparency = 1
+				end
+			end
+		end
+	else
+		clonedPart.Transparency = originalTransparencies[clonedPart] or 0
+		local decals = partDecals[clonedPart]
+		if decals then
+			for _, d in ipairs(decals) do
+				if d and d.Parent then
+					d.Transparency = originalDecalTransparencies[d] or 0
+				end
+			end
+		end
+	end
+end
+
+local function isForbiddenType(inst)
+	return inst:IsA("Script") or inst:IsA("LocalScript") or inst:IsA("ModuleScript") or inst:IsA("Highlight") or inst:IsA("Camera") or inst:IsA("Terrain") or inst:IsA("Player")
+end
+
+local function syncSinglePart(origPart, clonedPart)
+	if not origPart or not origPart.Parent or not clonedPart or not clonedPart.Parent then return end
+	if origPart:IsA("BasePart") and clonedPart:IsA("BasePart") then
+		clonedPart.CFrame = origPart.CFrame
+		clonedPart.Size = origPart.Size
+		clonedPart.Color = origPart.Color
+		clonedPart.Material = origPart.Material
+		originalTransparencies[clonedPart] = origPart.Transparency
+		if clonedPart.Transparency < 1 then
+			clonedPart.Transparency = origPart.Transparency
+		end
+		if origPart:IsA("Part") and clonedPart:IsA("Part") then
+			clonedPart.Shape = origPart.Shape
+		end
+	end
+end
+
+local function registerDecal(origDecal, parentClonedPart)
+	if not parentClonedPart or not parentClonedPart.Parent then return end
+	local ok, dClone = pcall(function() return origDecal:Clone() end)
+	if not ok or not dClone then return end
+	dClone.Parent = parentClonedPart
+	originalDecalTransparencies[dClone] = origDecal.Transparency
+	dClone.Transparency = 1
+	decalMap[origDecal] = dClone
+	partDecals[parentClonedPart] = partDecals[parentClonedPart] or {}
+	table.insert(partDecals[parentClonedPart], dClone)
+
+	table.insert(connections, origDecal.Changed:Connect(function(prop)
+		if dClone and dClone.Parent then
+			if prop == "Transparency" then
+				originalDecalTransparencies[dClone] = origDecal.Transparency
+				if parentClonedPart.Transparency < 1 then
+					dClone.Transparency = origDecal.Transparency
+				end
+			elseif prop == "Texture" or prop == "Color3" or prop == "Face" then
+				pcall(function() dClone[prop] = origDecal[prop] end)
+			end
+		end
+	end))
+end
+
+local function registerPart(origPart, parentInClone)
+	if partMap[origPart] then return partMap[origPart] end
+	local ok, clone = pcall(function() return origPart:Clone() end)
+	if not ok or not clone then return nil end
+	clone:ClearAllChildren()
+	clone.CanCollide = false
+	clone.Anchored = true
+	originalTransparencies[clone] = origPart.Transparency
+	clone.Transparency = 1
+	clone.Parent = parentInClone or clonedWorkspace
+	partMap[origPart] = clone
+	partDecals[clone] = {}
+
+	for _, child in ipairs(origPart:GetChildren()) do
+		if child:IsA("Decal") or child:IsA("Texture") then
+			registerDecal(child, clone)
+		end
+	end
+
+	table.insert(connections, origPart:GetPropertyChangedSignal("CFrame"):Connect(function()
+		dirtyParts[origPart] = true
+		worldDirtyFlag = true
+	end))
+	table.insert(connections, origPart:GetPropertyChangedSignal("Size"):Connect(function()
+		dirtyParts[origPart] = true
+		worldDirtyFlag = true
+	end))
+	table.insert(connections, origPart:GetPropertyChangedSignal("Color"):Connect(function()
+		dirtyParts[origPart] = true
+	end))
+	table.insert(connections, origPart:GetPropertyChangedSignal("Transparency"):Connect(function()
+		dirtyParts[origPart] = true
+	end))
+
+	return clone
+end
+
+local function cloneAndMap(origInstance, parentInClone)
+	if not origInstance or not origInstance.Parent or isForbiddenType(origInstance) then return end
+	if origInstance:IsA("BasePart") then
+		registerPart(origInstance, parentInClone)
+		return
+	end
+	for _, desc in ipairs(origInstance:GetDescendants()) do
+		if desc:IsA("BasePart") and not isForbiddenType(desc) then
+			registerPart(desc, parentInClone)
+		end
+	end
+end
+
+for _, child in ipairs(workspace:GetChildren()) do
+	if child ~= workspace.CurrentCamera and not child:IsA("Terrain") and not child:IsA("Player") then
+		cloneAndMap(child, clonedWorkspace)
+	end
+end
+
+table.insert(connections, workspace.DescendantAdded:Connect(function(desc)
+	if isForbiddenType(desc) then return end
+	if desc:IsA("BasePart") then
+		registerPart(desc, clonedWorkspace)
+		worldDirtyFlag = true
+	elseif desc:IsA("Decal") or desc:IsA("Texture") then
+		local parentPart = desc.Parent
+		if parentPart and parentPart:IsA("BasePart") and partMap[parentPart] then
+			registerDecal(desc, partMap[parentPart])
+		end
+	end
+end))
+
+table.insert(connections, workspace.DescendantRemoving:Connect(function(desc)
+	if desc:IsA("BasePart") then
+		local mapped = partMap[desc]
+		if mapped then
+			if mapped.Parent then mapped:Destroy() end
+			partMap[desc] = nil
+			partDecals[mapped] = nil
+			originalTransparencies[mapped] = nil
+			dirtyParts[desc] = nil
+			worldDirtyFlag = true
+		end
+	elseif desc:IsA("Decal") or desc:IsA("Texture") then
+		local dClone = decalMap[desc]
+		if dClone then
+			if dClone.Parent then dClone:Destroy() end
+			decalMap[desc] = nil
+			originalDecalTransparencies[dClone] = nil
+		end
+	end
+end))
+
+local function applyDirtyPartUpdates()
+	if not next(dirtyParts) then return end
+	for origPart, _ in pairs(dirtyParts) do
+		local clonedPart = partMap[origPart]
+		if origPart and origPart.Parent and clonedPart and clonedPart.Parent then
+			syncSinglePart(origPart, clonedPart)
+		else
+			if clonedPart and clonedPart.Parent then clonedPart:Destroy() end
+			partMap[origPart] = nil
+		end
+		dirtyParts[origPart] = nil
+	end
+end
+
+local overlapParams = OverlapParams.new()
+overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+overlapParams.RespectCanCollide = false
+overlapParams.MaxParts = 500
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = false
+
+local currentlyVisibleClones = {}
+local lastPos = nil
+local lastDisableHide = disableAboveHide
+
+local function getRoot(m)
+	if not m then return nil end
+	return m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head") or m:FindFirstChild("Torso") or m:FindFirstChild("UpperTorso") or m:FindFirstChildWhichIsA("BasePart")
+end
+
+local function getSubjectData(targetModel, fallbackSubject)
+	local r = getRoot(targetModel)
+	if r then
+		return r.Position, r.CFrame.LookVector, targetModel
+	end
+	local subj = fallbackSubject or (workspace.CurrentCamera and workspace.CurrentCamera.CameraSubject)
+	if subj then
+		if subj:IsA("BasePart") then
+			return subj.Position, subj.CFrame.LookVector, subj
+		elseif subj:IsA("Humanoid") and subj.RootPart then
+			return subj.RootPart.Position, subj.RootPart.CFrame.LookVector, subj.Parent
+		elseif subj:IsA("Model") then
+			local mr = getRoot(subj)
+			if mr then
+				return mr.Position, mr.CFrame.LookVector, subj
+			end
+		end
+	end
+	return nil, Vector3.new(0, 0, -1), nil
+end
+
+local icons = {}
+
+local function createPlayerIcon()
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(0, 20, 0, 20)
+	f.AnchorPoint = Vector2.new(0.5, 0.5)
+	f.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+	f.BorderSizePixel = 0
+	f.Parent = iconContainer
+
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(1, 0)
+	c.Parent = f
+
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.fromRGB(150, 150, 150)
+	s.Thickness = 1.5
+	s.Parent = f
+
+	local img = Instance.new("ImageLabel")
+	img.Size = UDim2.new(1, -4, 1, -4)
+	img.Position = UDim2.new(0, 2, 0, 2)
+	img.BackgroundTransparency = 1
+	img.Image = "rbxassetid://16149111731"
+	img.Parent = f
+
+	local ic = Instance.new("UICorner")
+	ic.CornerRadius = UDim.new(1, 0)
+	ic.Parent = img
+
+	return f
+end
+
+local function createSimpleIcon(id, size)
+	local img = Instance.new("ImageLabel")
+	img.Size = UDim2.new(0, size, 0, size)
+	img.AnchorPoint = Vector2.new(0.5, 0.5)
+	img.BackgroundTransparency = 1
+	img.Image = "rbxassetid://" .. id
+	img.Parent = iconContainer
+	return img
+end
+
+local function createNameLabel(text)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0, 90, 0, 14)
+	lbl.AnchorPoint = Vector2.new(0.5, 1)
+	lbl.BackgroundTransparency = 1
+	lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	lbl.TextSize = 9
+	lbl.Font = Enum.Font.Arimo
+	lbl.Text = text
+	lbl.Parent = iconContainer
+
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.fromRGB(0, 0, 0)
+	s.Thickness = 1
+	s.Parent = lbl
+
+	return lbl
+end
+
+local function createLookCaret(px, py, lookVec, color)
+	local flat = Vector3.new(lookVec.X, 0, lookVec.Z)
+	if flat.Magnitude < 0.001 then
+		flat = Vector3.new(0, 0, -1)
+	else
+		flat = flat.Unit
+	end
+
+	local angleDeg = math.deg(math.atan2(flat.X, -flat.Z))
+	local offsetDist = 13
+	local tx = px + flat.X * offsetDist
+	local ty = py + flat.Z * offsetDist
+
+	local caret = Instance.new("TextLabel")
+	caret.Size = UDim2.new(0, 14, 0, 14)
+	caret.AnchorPoint = Vector2.new(0.5, 0.5)
+	caret.Position = UDim2.new(0, tx, 0, ty)
+	caret.Rotation = angleDeg
+	caret.BackgroundTransparency = 1
+	caret.TextColor3 = color
+	caret.TextSize = 12
+	caret.Font = Enum.Font.Arimo
+	caret.Text = "^"
+	caret.ZIndex = 6
+	caret.Parent = iconContainer
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(0, 0, 0)
+	stroke.Thickness = 1.2
+	stroke.Parent = caret
+
+	return caret
+end
+
+screenGui.AncestryChanged:Connect(function(_, parent)
+	if not parent then
+		for _, conn in ipairs(connections) do
+			conn:Disconnect()
+		end
+		table.clear(connections)
+	end
+end)
+
+runService.RenderStepped:Connect(function()
+	local char = localPlayer.Character
+	local activeCam = workspace.CurrentCamera
+	local camSubj = activeCam and activeCam.CameraSubject
+	local pos, rootLook, trackedRef = getSubjectData(char, camSubj)
+	if not pos then return end
+
+	local yourLook = (activeCam and activeCam.CFrame.LookVector) or rootLook
+
+	coordLabel.Text = string.format("[%d, %d, %d]", math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z))
+
+	local camPos = pos + Vector3.new(0, 75, 0)
+	camera.CFrame = CFrame.lookAt(camPos, pos, Vector3.new(0, 0, -1))
+
+	applyDirtyPartUpdates()
+
+	local movedEnough = (not lastPos) or ((pos - lastPos).Magnitude > 0.15)
+	local toggleChanged = (lastDisableHide ~= disableAboveHide)
+
+	if movedEnough or toggleChanged or worldDirtyFlag then
+		lastPos = pos
+		lastDisableHide = disableAboveHide
+		worldDirtyFlag = false
+
+		local filterList = {}
+		if char then table.insert(filterList, char) end
+		if typeof(trackedRef) == "Instance" then table.insert(filterList, trackedRef) end
+		for _, p in ipairs(playersService:GetPlayers()) do
+			if p.Character then
+				table.insert(filterList, p.Character)
+			end
+		end
+		for _, obj in ipairs(workspace:GetChildren()) do
+			if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then
+				table.insert(filterList, obj)
+			end
+		end
+
+		overlapParams.FilterDescendantsInstances = filterList
+		rayParams.FilterDescendantsInstances = filterList
+
+		local roofY = nil
+		local roofModel = nil
+		if not disableAboveHide then
+			local camToTargetHit = workspace:Raycast(camPos, pos - camPos, rayParams)
+			if camToTargetHit and camToTargetHit.Instance and camToTargetHit.Instance:IsA("BasePart") then
+				local hitPart = camToTargetHit.Instance
+				if hitPart.Position.Y > pos.Y + 2 then
+					roofY = hitPart.Position.Y
+					if hitPart.Parent and hitPart.Parent ~= workspace then
+						roofModel = hitPart.Parent
+					end
+				end
+			end
+		end
+
+		local nearbyParts = workspace:GetPartBoundsInRadius(pos, 55, overlapParams)
+		local newVisibleClones = {}
+
+		for _, origPart in ipairs(nearbyParts) do
+			if origPart and origPart:IsA("BasePart") then
+				local clonedPart = partMap[origPart]
+				if clonedPart then
+					local isRoofPart = false
+					if not disableAboveHide and roofY then
+						local sameRoofModel = roofModel and origPart:IsDescendantOf(roofModel)
+						local atRoofLevel = origPart.Position.Y >= roofY - 4 and origPart.Position.Y <= roofY + 6
+						local flatCeiling = origPart.Size.Y <= 6 and origPart.Position.Y > pos.Y + 2
+						if sameRoofModel or atRoofLevel or flatCeiling then
+							isRoofPart = true
+						end
+					end
+
+					if not isRoofPart then
+						setCloneHidden(clonedPart, false)
+						newVisibleClones[clonedPart] = true
+					else
+						setCloneHidden(clonedPart, true)
+					end
+				end
+			end
+		end
+
+		for clonedPart, _ in pairs(currentlyVisibleClones) do
+			if not newVisibleClones[clonedPart] then
+				setCloneHidden(clonedPart, true)
+			end
+		end
+		currentlyVisibleClones = newVisibleClones
+	end
+
+	for _, ic in ipairs(icons) do
+		ic:Destroy()
+	end
+	icons = {}
+
+	local center = 70
+	local scale = 70 / 55
+	local maxRadius = 55
+
+	local localIcon = createSimpleIcon("107986053907592", 24)
+	localIcon.Position = UDim2.new(0, center, 0, center)
+	table.insert(icons, localIcon)
+
+	table.insert(icons, createLookCaret(center, center, yourLook, Color3.fromRGB(255, 255, 255)))
+
+	local localName = createNameLabel(localPlayer.DisplayName or localPlayer.Name)
+	localName.Position = UDim2.new(0, center, 0, center - 14)
+	table.insert(icons, localName)
+
+	if char and char:FindFirstChildWhichIsA("Tool") then
+		local toolIcon = createSimpleIcon("14280889393", 14)
+		toolIcon.Position = UDim2.new(0, center + 14, 0, center)
+		table.insert(icons, toolIcon)
+	end
+
+	local entities = {}
+
+	for _, p in ipairs(playersService:GetPlayers()) do
+		if p ~= localPlayer then
+			local epos, elook, eref = getSubjectData(p.Character, nil)
+			if epos then
+				local rel = epos - pos
+				if rel.Magnitude <= maxRadius then
+					table.insert(entities, {
+						model = p.Character or eref,
+						isPlayer = true,
+						player = p,
+						team = p.Team,
+						pos = epos,
+						look = elook
+					})
+				end
+			end
+		end
+	end
+
+	for _, obj in ipairs(workspace:GetChildren()) do
+		if obj:IsA("Model") and obj ~= char and obj ~= trackedRef then
+			local hum = obj:FindFirstChildOfClass("Humanoid")
+			if hum and not playersService:GetPlayerFromCharacter(obj) then
+				local eroot = getRoot(obj)
+				if eroot then
+					local rel = eroot.Position - pos
+					if rel.Magnitude <= maxRadius then
+						local teamVal = obj:FindFirstChild("Team") or obj:GetAttribute("Team")
+						table.insert(entities, {
+							model = obj,
+							isPlayer = false,
+							player = nil,
+							team = teamVal,
+							root = eroot,
+							pos = eroot.Position,
+							look = eroot.CFrame.LookVector,
+							humanoid = hum
+						})
+					end
+				end
+			end
+		end
+	end
+
+	local groupedEntities = {}
+	local teamBuckets = {}
+	for _, ent in ipairs(entities) do
+		if ent.team and ent.team ~= localPlayer.Team then
+			teamBuckets[ent.team] = teamBuckets[ent.team] or {}
+			table.insert(teamBuckets[ent.team], ent)
+		end
+	end
+
+	for team, members in pairs(teamBuckets) do
+		if #members >= 3 then
+			local validCluster = true
+			for i = 1, #members do
+				for j = i + 1, #members do
+					if (members[i].pos - members[j].pos).Magnitude > 20 then
+						validCluster = false
+						break
+					end
+				end
+				if not validCluster then break end
+			end
+
+			if validCluster then
+				local sumPos = Vector3.new(0, 0, 0)
+				for _, m in ipairs(members) do
+					sumPos = sumPos + m.pos
+					groupedEntities[m.model] = true
+				end
+				local midPos = sumPos / #members
+
+				local rel = midPos - pos
+				local dx = rel.X * scale
+				local dz = rel.Z * scale
+				local distFromCenter = math.sqrt(dx * dx + dz * dz)
+
+				if distFromCenter <= 70 then
+					local px = center + dx
+					local py = center + dz
+
+					local groupIcon = createSimpleIcon("13289762774", 26)
+					groupIcon.Position = UDim2.new(0, px, 0, py)
+					table.insert(icons, groupIcon)
+				end
+			end
+		end
+	end
+
+	for _, ent in ipairs(entities) do
+		if not groupedEntities[ent.model] then
+			local rel = ent.pos - pos
+			local dx = rel.X * scale
+			local dz = rel.Z * scale
+			local distFromCenter = math.sqrt(dx * dx + dz * dz)
+
+			if distFromCenter <= 70 then
+				local px = center + dx
+				local py = center + dz
+
+				local icon
+				local nameText
+				local caretColor
+
+				if ent.isPlayer then
+					icon = createPlayerIcon()
+					nameText = ent.player.DisplayName or ent.player.Name
+					caretColor = Color3.fromRGB(255, 0, 0)
+				else
+					icon = createSimpleIcon("88475791734573", 22)
+					if ent.humanoid and ent.humanoid.DisplayName and ent.humanoid.DisplayName ~= "" then
+						nameText = ent.humanoid.DisplayName
+					else
+						nameText = "npc"
+					end
+					caretColor = Color3.fromRGB(0, 150, 255)
+				end
+
+				icon.Position = UDim2.new(0, px, 0, py)
+				table.insert(icons, icon)
+
+				table.insert(icons, createLookCaret(px, py, ent.look, caretColor))
+
+				local nameLbl = createNameLabel(nameText)
+				nameLbl.Position = UDim2.new(0, px, 0, py - 13)
+				table.insert(icons, nameLbl)
+
+				if ent.model and ent.model:FindFirstChildWhichIsA("Tool") then
+					local toolIcon = createSimpleIcon("14280889393", 14)
+					toolIcon.Position = UDim2.new(0, px + 14, 0, py)
+					table.insert(icons, toolIcon)
+				end
+			end
+		end
+	end
+end)
