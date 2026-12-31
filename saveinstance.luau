@@ -2,7 +2,7 @@
 --!optimize 2
 --!divine-intellect
 -- https://discord.gg/wx4ThpAsmw
-
+-- NOT MADE BY BBSSGGGV1, JOIN THE DISCORD FOR ORIGINAL OWNERS
 local function string_find(s, pattern, init)
 	return string.find(s, pattern, init, true)
 end
